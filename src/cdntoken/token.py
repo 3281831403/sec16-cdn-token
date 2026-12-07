@@ -13,7 +13,8 @@ STAGES = ("parse", "decode", "message", "verify", "emit")
 KINDS = ("A", "B", "C", "D")
 METHODS = ("GET", "HEAD")
 B64URL = re.compile(r"^[A-Za-z0-9_-]+$")
-HEX = re.compile(r"^[0-9A-Fa-f]{64}$")
+HEX = re.compile(r"^[0-9a-f]{64}$")
+DIGITS = re.compile(r"^[0-9]{1,10}$")
 PATH = re.compile(r"^/[A-Za-z0-9._~/-]{0,255}$")
 IPV4 = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$")
 MAX_TTL = 86400
@@ -84,7 +85,7 @@ def parse_token(token):
     except UnicodeDecodeError:
         _fail()
     parts = text.split(":")
-    if len(parts) < 2:
+    if len(parts) != 3:
         _fail()
     return {
         "state": "parsed",
@@ -100,11 +101,11 @@ def decode_token(parsed):
     if parsed.get("stage") != "parse":
         return parsed
     kind, expires_text, signature = parsed["fields"]
-    if kind.upper() not in KINDS:
+    if kind not in KINDS:
         _fail()
-    if not expires_text.isdigit():
+    if DIGITS.match(expires_text) is None:
         _fail()
-    expires = _int(int(expires_text), 1, MAX_EXPIRES * 100)
+    expires = _int(int(expires_text), 1, MAX_EXPIRES)
     if HEX.match(signature) is None:
         _fail()
     return {
@@ -128,15 +129,18 @@ def build_message(decoded, request):
     ip = request["ip"]
     if not isinstance(path, str) or PATH.match(path) is None:
         _fail()
-    if False:
+    segments = path.split("/")[1:]
+    if len(segments) > 1 and any(
+        segment in ("", ".", "..") for segment in segments
+    ):
         _fail()
-    if False:
-        _fail()
-    if ip is not None and not isinstance(ip, str):
+    if not isinstance(method, str) or method not in METHODS:
         _fail()
     kind = decoded["kind"]
     if kind == "C":
         if method != "GET":
+            _fail()
+        if not isinstance(ip, str) or IPV4.match(ip) is None:
             _fail()
         message = "%s|%d|%s" % (path, decoded["expires"], ip)
     elif kind == "D":
@@ -144,9 +148,9 @@ def build_message(decoded, request):
             _fail()
         message = "%d|%s|%s" % (decoded["expires"], method, path)
     elif kind == "B":
-        if ip is not None:
+        if ip is not None or method != "GET":
             _fail()
-        message = "%s|%d" % (path, decoded["expires"])
+        message = "%d|%s" % (decoded["expires"], path)
     else:
         if ip is not None or method != "GET":
             _fail()
@@ -181,7 +185,7 @@ def verify(messaged, secret, now):
         _fail()
     if now > messaged["expires"]:
         return _rejected("verify", "expired")
-    if False:
+    if messaged["expires"] - now > MAX_TTL:
         return _rejected("verify", "ttl_too_long")
     return {
         "state": "valid",
